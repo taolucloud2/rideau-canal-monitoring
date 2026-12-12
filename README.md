@@ -31,7 +31,7 @@ Real-time monitoring system for the Rideau Canal Skateway. Simulated sensors sen
 
 **Data flow:**
 
-1. Python simulator sends one JSON reading per location every 10 seconds to IoT Hub
+1. A Python simulator runs on my local machine and sends one JSON reading per location every 10 seconds to IoT Hub
 2. Stream Analytics aggregates readings into 5-minute tumbling windows
 3. Results go to Cosmos DB (for the dashboard) and Blob Storage (archive)
 4. Dashboard reads Cosmos DB and refreshes every 30 seconds
@@ -44,13 +44,11 @@ Real-time monitoring system for the Rideau Canal Skateway. Simulated sensors sen
 | Stream Analytics      | Real-time processing         |
 | Cosmos DB (Free tier) | Store data for the dashboard |
 | Blob Storage          | Archive historical data      |
-| App Service           | Host the dashboard           |
+| App Service (Free F1) | Host the dashboard           |
 
-## 4. Implementation
+## 4. Implementation Overview
 
-## 5. Implementation Overview
-
-### 5.1 IoT Sensor Simulation
+### 4.1 IoT Sensor Simulation
 
 **Repository:** [rideau-canal-sensor-simulation](https://github.com/taolucloud2/rideau-canal-sensor-simulation)
 
@@ -72,7 +70,7 @@ Example message:
 }
 ```
 
-### 5.2 Azure IoT Hub Configuration
+### 4.2 Azure IoT Hub Configuration
 
 | Setting        | Value                                     |
 | -------------- | ----------------------------------------- |
@@ -82,7 +80,7 @@ Example message:
 | Devices        | `dows-lake`, `fifth-avenue`, `nac`        |
 | Authentication | Symmetric key (device connection strings) |
 
-### 5.3 Stream Analytics Job
+### 4.3 Stream Analytics Job
 
 | Setting | Value                                                     |
 | ------- | --------------------------------------------------------- |
@@ -141,7 +139,7 @@ Key points:
 - `CONCAT(location, '-', windowEnd)` creates the document id required by Cosmos DB.
 - The `CASE` statement applies the safety rules.
 
-### 5.4 Cosmos DB Setup
+### 4.4 Cosmos DB Setup
 
 | Setting       | Value                                            |
 | ------------- | ------------------------------------------------ |
@@ -152,9 +150,9 @@ Key points:
 | Document id   | `{location}-{timestamp}`                         |
 | Throughput    | 400 RU/s (manual)                                |
 
-Partitioning by location means the dashboard's "latest reading per location" queries stay inside one partition, which is faster and uses fewer RUs.
+Partitioning by location means the dashboard's "latest reading per location" queries stay inside one partition, which makes them faster.
 
-### 5.5 Blob Storage Configuration
+### 4.5 Blob Storage Configuration
 
 | Setting         | Value                                                       |
 | --------------- | ----------------------------------------------------------- |
@@ -164,7 +162,7 @@ Partitioning by location means the dashboard's "latest reading per location" que
 | Format          | JSON, line separated                                        |
 | Write mode      | Append as results arrive                                    |
 
-### 5.6 Web Dashboard
+### 4.6 Web Dashboard
 
 **Repository:** [rideau-canal-dashboard](https://github.com/taolucloud2/rideau-canal-dashboard)
 
@@ -173,19 +171,21 @@ Partitioning by location means the dashboard's "latest reading per location" que
 - **Features:** location cards with safety badges, overall status, trend charts for the last hour, auto-refresh every 30 seconds.
 - **Stale data handling:** if a location sends no data for more than 10 minutes, its status changes to **Unknown**, the overall status becomes Unknown, and a warning banner appears. An old "Safe" status is never shown as current.
 
-### 5.7 Azure App Service Deployment
+### 4.7 Azure App Service Deployment
 
-| Setting      | Value                                         |
-| ------------ | --------------------------------------------- |
-| Web App      | `app-rideau-taolu`                            |
-| Runtime      | Node.js, Linux                                |
-| Region       | Canada Central                                |
-| Deployment   | [TODO: GitHub Deployment Center / zip deploy] |
-| App settings | `COSMOS_ENDPOINT`, `COSMOS_KEY`               |
+| Setting      | Value                                 |
+| ------------ | ------------------------------------- |
+| Web App      | `app-rideau-taolu`                    |
+| Runtime      | Node 24 LTS, Linux                    |
+| Region       | Canada Central                        |
+| Pricing plan | Free F1                               |
+| Deployment   | Deployment Center with GitHub Actions |
+| App settings | `COSMOS_ENDPOINT`, `COSMOS_KEY`       |
 
+- Every push to `main` in the dashboard repository builds and deploys the app automatically.
 - Cosmos DB credentials are stored in App Settings, not in the code.
 - The app listens on `process.env.PORT`, which App Service sets automatically.
-- Live URL: [TODO: App Service URL]
+- Live URL: https://app-rideau-taolu-g8eecmcddhgtf3fa.canadacentral-01.azurewebsites.net
 
 Detailed deployment steps are in the [dashboard README](https://github.com/taolucloud2/rideau-canal-dashboard#6-deployment-to-azure-app-service).
 
@@ -193,9 +193,11 @@ Detailed deployment steps are in the [dashboard README](https://github.com/taolu
 
 - Sensor simulation: https://github.com/taolucloud2/rideau-canal-sensor-simulation
 - Web dashboard: https://github.com/taolucloud2/rideau-canal-dashboard
-- Live dashboard: [TODO: App Service URL]
+- Live dashboard: https://app-rideau-taolu-g8eecmcddhgtf3fa.canadacentral-01.azurewebsites.net
 
 ## 6. Video Demonstration
+
+[Watch the demo on YouTube](https://youtu.be/kwyZO-S6wAs)
 
 ## 7. Setup Instructions
 
@@ -212,8 +214,45 @@ Detailed deployment steps are in the [dashboard README](https://github.com/taolu
 
 ## 8. Results and Analysis
 
+### Sample Output
+
+One 5-minute window from Cosmos DB, ending at 8:05 PM on Dec 10, 2026 (Ottawa time):
+
+| Location     | Avg Ice (cm) | Avg Surface (°C) | Max Snow (cm) | Readings | Status  |
+| ------------ | ------------ | ---------------- | ------------- | -------- | ------- |
+| Dow's Lake   | 32.61        | -5.70            | 3.2           | 29       | Safe    |
+| Fifth Avenue | 27.73        | -1.87            | 7.5           | 29       | Caution |
+| NAC          | 23.66        | 0.38             | 10.4          | 29       | Unsafe  |
+
+![Cosmos DB sample documents](screenshots/05-cosmos-db-data.png)
+
+All other screenshots are in the [`screenshots/`](screenshots/) folder.
+
+### Data Analysis
+
+- **Dow's Lake** is **Safe**: ice 32.61 cm (≥ 30) and surface -5.70 °C (≤ -2).
+- **Fifth Avenue** is **Caution**: ice 27.73 cm is not enough for Safe, but it is ≥ 25 cm and the surface is below 0 °C.
+- **NAC** is **Unsafe**: ice 23.66 cm is less than 25 cm.
+- The 5-minute average makes the status stable. NAC's surface temperature changed from -0.4 to 1.5 °C in this window, but the average (0.38 °C) gives one clear result.
+
+### System Performance
+
+- Each window had about **30 readings per location** (one every 10 seconds).
+- New results appeared in Cosmos DB about **1–2 minutes** after each window ended.
+- On the Free App Service plan, the first page load after a break takes about 20–30 seconds.
+
 ## 9. Challenges and Solutions
 
-## 10. AI Tools Disclosure (if used)
+**Challenge:** After I deployed the dashboard to App Service, I noticed a problem. When the Stream Analytics job was stopped, no new data arrived, but the dashboard still showed the old data and the old safety status. For example, a location could still show "Safe" even though there was no recent data. This could mislead staff into thinking the ice was safe.
+
+**Solution:** I added a freshness check. If the newest data for a location is more than 10 minutes old, the dashboard shows **Unknown** instead of the old status. The overall status also becomes Unknown, the data feed shows **Stale**, and a warning banner lists the locations with no recent data. The old readings are still shown but faded, so staff can see the last values without trusting them as current.
+
+## 10. AI Tools Disclosure
+
+I used Claude (Anthropic) to help with coding and writing the README files; I set up the Azure resources, tested the system, and reviewed and understood all the code myself.
 
 ## 11. References
+
+- [Azure Cosmos DB for NoSQL](https://learn.microsoft.com/azure/cosmos-db/nosql/)
+- [Azure App Service](https://learn.microsoft.com/azure/app-service/)
+- [Chart.js](https://www.chartjs.org/)
