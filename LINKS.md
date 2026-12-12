@@ -25,4 +25,4 @@
 
 ## Demo
 
-- **Video Demo:** [YouTube link – to be added]
+- **Video Demo:** [https://youtu.be/kwyZO-S6wAs]
